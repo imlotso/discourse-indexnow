@@ -20,16 +20,16 @@ describe DiscourseIndexNow::KeyAccessibility do
 
   it "returns immediately and enqueues one check on a cold cache" do
     allow(Jobs).to receive(:enqueue)
-    allow(Excon).to receive(:get)
+    probe = stub_request(:get, "#{Discourse.base_url}/#{key}.txt")
 
     expect(described_class.check(key)).to be_nil
     expect(described_class.check(key)).to be_nil
 
     expect(Jobs).to have_received(:enqueue).once.with(
       Jobs::DiscourseIndexNow::CheckKeyAccessibility,
-      key: key,
+      key: key
     )
-    expect(Excon).not_to have_received(:get)
+    expect(probe).not_to have_been_requested
   end
 
   it "returns cached results without enqueueing" do
@@ -41,21 +41,48 @@ describe DiscourseIndexNow::KeyAccessibility do
   end
 
   it "releases the deduplication lock when enqueueing fails" do
-    allow(Jobs).to receive(:enqueue).and_raise(StandardError, "queue unavailable")
+    allow(Jobs).to receive(:enqueue).and_raise(
+      StandardError,
+      "queue unavailable"
+    )
     allow(Rails.logger).to receive(:warn)
 
     expect(described_class.check(key)).to be_nil
 
     expect(Discourse.redis.get(lock_key)).to be_nil
-    expect(Rails.logger).to have_received(:warn).with(include("queue unavailable"))
+    expect(Rails.logger).to have_received(:warn).with(
+      include("queue unavailable")
+    )
   end
 
   it "stores a bounded false result when the probe times out" do
-    allow(Excon).to receive(:get).and_raise(Excon::Error::Timeout.new("timed out"))
+    stub_request(:get, "#{Discourse.base_url}/#{key}.txt").to_timeout
     allow(Rails.logger).to receive(:warn)
 
     expect(described_class.refresh(key)).to eq(false)
     expect(Discourse.redis.get(cache_key)).to eq("false")
-    expect(Discourse.redis.ttl(cache_key)).to be_between(1, described_class::CACHE_TTL)
+    expect(Discourse.redis.ttl(cache_key)).to be_between(
+      1,
+      described_class::CACHE_TTL
+    )
+  end
+
+  it "caches true when the key file serves the key" do
+    stub_request(:get, "#{Discourse.base_url}/#{key}.txt").to_return(
+      status: 200,
+      body: "#{key}\n"
+    )
+
+    expect(described_class.refresh(key)).to eq(true)
+    expect(Discourse.redis.get(cache_key)).to eq("true")
+  end
+
+  it "caches false when the key file is missing" do
+    stub_request(:get, "#{Discourse.base_url}/#{key}.txt").to_return(
+      status: 404
+    )
+
+    expect(described_class.refresh(key)).to eq(false)
+    expect(Discourse.redis.get(cache_key)).to eq("false")
   end
 end

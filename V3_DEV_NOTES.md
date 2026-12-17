@@ -28,7 +28,7 @@ Content Localization 变体提交给 IndexNow 协议，让 Bing、Yandex 等兼�
 ### 技术栈与整体架构
 
 没有额外 Ruby gem，也不需要修改主题。核心依赖是 Discourse 插件机制、
-Rails/ActiveRecord、Sidekiq jobs、Redis、Ember/GJS admin 前端和 `Excon` HTTP 客户端。
+Rails/ActiveRecord、Sidekiq jobs、Redis、Ember/GJS admin 前端和基于 Ruby 标准库 `Net::HTTP` 的 HTTP 客户端（`lib/discourse_index_now/http.rb`）。
 
 主要职责划分：
 
@@ -42,7 +42,7 @@ Rails/ActiveRecord、Sidekiq jobs、Redis、Ember/GJS admin 前端和 `Excon` HT
 | `app/models/discourse_index_now/submission_log.rb` | 每条 URL 一条提交审计日志 |
 | `app/jobs/discourse_index_now/submit_batch.rb` | 查询 pending/failed 批次并调用 IndexNow |
 | `app/jobs/scheduled/discourse_index_now/recover_stalled_logs.rb` | 兜底重派超过 30 分钟仍 pending 的批次 |
-| `lib/discourse_index_now/client.rb` | Excon POST、`urlList` payload、429 处理 |
+| `lib/discourse_index_now/client.rb` | JSON POST（`Http.post`）、`urlList` payload、429 处理 |
 | `lib/discourse_index_now/url_builder.rb` | 生成主 URL 和真实存在的 locale URL |
 | `lib/discourse_index_now/eligibility.rb` | 隐私、可见性、分类黑名单过滤 |
 | `lib/discourse_index_now/submission_service.rb` | 事件入口、debounce、日志创建、job 派发 |
@@ -63,8 +63,9 @@ IndexNow 响应 → 更新每条日志。逻辑批次通过 `batch_id` 关联，
    `defaults: { format: :json }`，否则硬刷新会直接吐 JSON。
 2. **FinalDestination 不适合这里的 POST。** Discourse 的 FinalDestination
    主要面向 URL 解析/防 SSRF 场景，不支持本插件需要的 IndexNow JSON POST。
-   最终正确做法是用 `Excon.post`，并显式设置 body、headers、connect/read timeout
-   和 `expects: [200, 202]`。
+   做法是用插件自带的 `Http.post`（标准库 `Net::HTTP`），并显式设置 body、headers、
+   超时和 `expects: [200, 202]`。早期版本用 `Excon`，但核心在 2026.12 后期不再
+   打包 excon gem，`require "excon"` 会让整个站点启动失败。
 3. **429 不一定是“全局限流”。** 本地 `localhost` URL 被 IndexNow 拒绝时也可能返回
    429；本地拿到 429 只能证明完整链路已跑到 HTTP 层，不代表生产站点被限流。
    生产排查时必须同时看响应体、`Retry-After`、Redis 限额计数和日志状态。
@@ -97,7 +98,7 @@ IndexNow 响应 → 更新每条日志。逻辑批次通过 `batch_id` 关联，
   这两个是插件自己的 Redis 计数，不等于 IndexNow 服务端限额。
 - IndexNow 成功状态以 HTTP 200/202 为准；V1 生产环境已真实拿到过 202。
 - `KeyAccessibility.check` 只读取缓存；冷缓存时用 Redis 锁去重并排队
-  `CheckKeyAccessibility`。Sidekiq job 用 `Excon.get` 访问
+  `CheckKeyAccessibility`。Sidekiq job 用 `Http.get` 访问
   `Discourse.base_url/<key>.txt`，要求 body 精确匹配 key，结果按 key hash 缓存
   5 分钟，因此管理页面请求不等待网络自检。
 - 历史补量和手动提交都复用 `SubmissionService.enqueue_batch`，入口不同但不会绕过

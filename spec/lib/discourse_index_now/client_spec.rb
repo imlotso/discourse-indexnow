@@ -4,12 +4,7 @@ require "rails_helper"
 
 describe DiscourseIndexNow::Client do
   let(:key) { "a" * 32 }
-  let(:urls) do
-    [
-      "https://forum.example.com/t/hello/1",
-      "https://forum.example.com/t/hello/1?tl=es",
-    ]
-  end
+  let(:urls) { %w[https://forum.example.com/t/hello/1 https://forum.example.com/t/hello/1?tl=es] }
 
   before do
     SiteSetting.indexnow_api_key = key
@@ -17,12 +12,25 @@ describe DiscourseIndexNow::Client do
     allow(Discourse).to receive(:current_hostname).and_return("forum.example.com")
   end
 
+  let(:endpoint) { DiscourseIndexNow::Client::ENDPOINT }
+
   it "submits a batch as JSON" do
-    response = double(status: 202)
-    allow(Excon).to receive(:post).and_return(response)
+    stub =
+      stub_request(:post, endpoint).with(
+        headers: {
+          "Content-Type" => "application/json",
+        },
+        body: described_class.payload(urls).to_json,
+      ).to_return(status: 202)
 
     expect(described_class.submit_batch(urls)).to eq(success: true, status: 202)
-    expect(Excon).to have_received(:post)
+    expect(stub).to have_been_requested.once
+  end
+
+  it "accepts a 200 response" do
+    stub_request(:post, endpoint).to_return(status: 200)
+
+    expect(described_class.submit_batch(urls)).to eq(success: true, status: 200)
   end
 
   it "builds the keyLocation and urlList for a batch" do
@@ -35,23 +43,13 @@ describe DiscourseIndexNow::Client do
   end
 
   it "treats non-success HTTP responses as failures" do
-    response = double(status: 422)
-    error = Excon::Error::UnprocessableEntity.new("Expected [200, 202] <=> Actual: 422")
-    allow(error).to receive(:response).and_return(response)
-    allow(Excon).to receive(:post).and_raise(error)
+    stub_request(:post, endpoint).to_return(status: 422)
 
-    expect(described_class.submit_batch(urls)).to eq(
-      success: false,
-      status: 422,
-      error: "HTTP 422",
-    )
+    expect(described_class.submit_batch(urls)).to eq(success: false, status: 422, error: "HTTP 422")
   end
 
   it "returns Retry-After for a 429 response" do
-    response = double(status: 429, headers: { "Retry-After" => "120" })
-    error = Excon::Error::TooManyRequests.new("Expected [200, 202] <=> Actual: 429")
-    allow(error).to receive(:response).and_return(response)
-    allow(Excon).to receive(:post).and_raise(error)
+    stub_request(:post, endpoint).to_return(status: 429, headers: { "Retry-After" => "120" })
 
     expect(described_class.submit_batch(urls)).to eq(
       success: false,
@@ -61,31 +59,43 @@ describe DiscourseIndexNow::Client do
     )
   end
 
+  it "reads a lower-case retry-after header" do
+    stub_request(:post, endpoint).to_return(status: 429, headers: { "retry-after" => "30" })
+
+    expect(described_class.submit_batch(urls)[:retry_after]).to eq(30)
+  end
+
   it "accepts an HTTP date in Retry-After" do
     freeze_time(Time.utc(2026, 1, 1, 12, 0, 0)) do
-      response = double(status: 429, headers: { "Retry-After" => "Thu, 01 Jan 2026 12:02:00 GMT" })
-      error = Excon::Error::TooManyRequests.new("Expected [200, 202] <=> Actual: 429")
-      allow(error).to receive(:response).and_return(response)
-      allow(Excon).to receive(:post).and_raise(error)
+      stub_request(:post, endpoint).to_return(
+        status: 429,
+        headers: {
+          "Retry-After" => "Thu, 01 Jan 2026 12:02:00 GMT",
+        },
+      )
 
       expect(described_class.submit_batch(urls)[:retry_after]).to eq(120)
     end
   end
 
   it "rejects batches larger than the IndexNow limit" do
-    expect { described_class.submit_batch(Array.new(10_001) { |i| "https://example.com/#{i}" }) }
-      .to raise_error(DiscourseIndexNow::Client::SubmissionError)
+    expect {
+      described_class.submit_batch(Array.new(10_001) { |i| "https://example.com/#{i}" })
+    }.to raise_error(DiscourseIndexNow::Client::SubmissionError)
   end
 
   it "converts a timeout into a failure result" do
-    allow(Excon).to receive(:post).and_raise(Excon::Error::Timeout.new("timed out"))
+    stub_request(:post, endpoint).to_raise(Net::OpenTimeout.new("timed out"))
 
     expect(described_class.submit_batch(urls)).to eq(success: false, error: "timed out")
   end
 
-  it "converts a proxy connection failure into a retryable result" do
-    allow(Excon).to receive(:post).and_raise(Excon::Error::ProxyConnectionError.new("proxy unavailable"))
+  it "converts a connection failure into a retryable result" do
+    stub_request(:post, endpoint).to_raise(Errno::ECONNREFUSED.new("proxy unavailable"))
 
-    expect(described_class.submit_batch(urls)).to eq(success: false, error: "proxy unavailable")
+    result = described_class.submit_batch(urls)
+    expect(result[:success]).to eq(false)
+    expect(result[:error]).to include("proxy unavailable")
+    expect(result).not_to have_key(:status)
   end
 end
