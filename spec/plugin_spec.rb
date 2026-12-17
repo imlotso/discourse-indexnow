@@ -63,7 +63,7 @@ describe ::DiscourseIndexNow do
 
   it "passes topic_changed to post edit handling" do
     allow(DiscourseIndexNow::SubmissionService).to receive(:handle_post_edited)
-    revisor = double(topic_diff: {})
+    revisor = double(topic_diff: {}, reviewable_content_changed?: false)
     DiscourseEvent.trigger(:post_edited, post, true, revisor)
 
     expect(DiscourseIndexNow::SubmissionService).to have_received(:handle_post_edited).with(
