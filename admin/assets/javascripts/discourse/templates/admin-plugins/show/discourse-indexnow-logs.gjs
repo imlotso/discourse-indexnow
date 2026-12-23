@@ -202,7 +202,7 @@ export default <template>
               "discourse_index_now.admin.date_since"
             }}</label>
           <DDateInput
-            id="indexnow-backfill-since"
+            @inputId="indexnow-backfill-since"
             @date={{@controller.backfillSince}}
             @onChange={{@controller.setBackfillSince}}
           />
@@ -212,7 +212,7 @@ export default <template>
               "discourse_index_now.admin.date_until"
             }}</label>
           <DDateInput
-            id="indexnow-backfill-until"
+            @inputId="indexnow-backfill-until"
             @date={{@controller.backfillUntil}}
             @onChange={{@controller.setBackfillUntil}}
           />
@@ -376,7 +376,7 @@ export default <template>
               "discourse_index_now.admin.date_since"
             }}</label>
           <DDateInput
-            id="indexnow-filter-since"
+            @inputId="indexnow-filter-since"
             @date={{@controller.logSince}}
             @onChange={{@controller.setLogSince}}
           />
@@ -386,7 +386,7 @@ export default <template>
               "discourse_index_now.admin.date_until"
             }}</label>
           <DDateInput
-            id="indexnow-filter-until"
+            @inputId="indexnow-filter-until"
             @date={{@controller.logUntil}}
             @onChange={{@controller.setLogUntil}}
           />
