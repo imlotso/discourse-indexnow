@@ -3,6 +3,14 @@
 RSpec.describe "IndexNow administration" do
   fab!(:admin)
 
+  def enable_user_locale
+    if SiteSetting.respond_to?(:allowed_user_locales=)
+      SiteSetting.allowed_user_locales = "all"
+    else
+      SiteSetting.allow_user_locale = true
+    end
+  end
+
   before do
     SiteSetting.indexnow_enabled = true
     SiteSetting.indexnow_api_key = "a" * 32
@@ -40,7 +48,7 @@ RSpec.describe "IndexNow administration" do
   end
 
   it "renders the simplified Chinese submission explanation" do
-    SiteSetting.allow_user_locale = true
+    enable_user_locale
     admin.update!(locale: "zh_CN")
     sign_in(admin)
     visit "/admin/plugins/discourse-indexnow/indexnow-logs"
@@ -49,7 +57,7 @@ RSpec.describe "IndexNow administration" do
   end
 
   it "aligns Chinese filters and backfill actions on desktop" do
-    SiteSetting.allow_user_locale = true
+    enable_user_locale
     admin.update!(locale: "zh_CN")
     dark_scheme = ColorScheme.find_by!(base_scheme_id: ColorScheme::NAMES_TO_ID_MAP["Dark"])
     Theme.find_default.update!(color_scheme_id: dark_scheme.id)
@@ -106,14 +114,16 @@ RSpec.describe "IndexNow administration" do
 
       find(".indexnow-log-table-container").send_keys(:right)
       expect(page).to have_css(".indexnow-log-table-container:focus")
-      page.driver.with_playwright_page do |browser|
-        browser.wait_for_function("document.querySelector('.indexnow-log-table-container').scrollLeft > 0")
+      try_until_success do
+        expect(
+          page.evaluate_script("document.querySelector('.indexnow-log-table-container').scrollLeft"),
+        ).to be > 0
       end
     end
   end
 
   it "keeps long failure details and retry controls inside a phone layout", mobile: true do
-    SiteSetting.allow_user_locale = true
+    enable_user_locale
     admin.update!(locale: "zh_CN")
     DiscourseIndexNow::SubmissionLog.create!(
       url: "#{Discourse.base_url}/t/#{'long-topic-' * 20}/1?tl=zh_CN",
@@ -127,18 +137,19 @@ RSpec.describe "IndexNow administration" do
     expect(page).to have_css(".indexnow-retry-one")
 
     [390, 320].each do |width|
-      page.driver.with_playwright_page { |browser| browser.set_viewport_size(width: width, height: 1000) }
-      page.execute_script("document.documentElement.style.fontSize = '20px'") if width == 320
-      geometry = page.evaluate_script(<<~JS)
-        (() => {
-          const url = document.querySelector('.indexnow-log-table .--overview').getBoundingClientRect();
-          const retry = document.querySelector('.indexnow-retry-one').getBoundingClientRect();
-          return { retryBelowUrl: retry.top >= url.bottom, fits: document.documentElement.scrollWidth <= window.innerWidth + 1 };
-        })()
-      JS
+      resize_window(width: width, height: 1000) do
+        page.execute_script("document.documentElement.style.fontSize = '20px'") if width == 320
+        geometry = page.evaluate_script(<<~JS)
+          (() => {
+            const url = document.querySelector('.indexnow-log-table .--overview').getBoundingClientRect();
+            const retry = document.querySelector('.indexnow-retry-one').getBoundingClientRect();
+            return { retryBelowUrl: retry.top >= url.bottom, fits: document.documentElement.scrollWidth <= window.innerWidth + 1 };
+          })()
+        JS
 
-      expect(geometry["retryBelowUrl"]).to eq(true)
-      expect(geometry["fits"]).to eq(true)
+        expect(geometry["retryBelowUrl"]).to eq(true)
+        expect(geometry["fits"]).to eq(true)
+      end
     end
   end
 end
