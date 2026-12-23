@@ -17,4 +17,4 @@ jobs:
   stable:
     uses: discourse/.github/.github/workflows/discourse-plugin.yml@v1
     with:
-      core_ref: v2026.10.1
+      core_ref: v2026.12.0
