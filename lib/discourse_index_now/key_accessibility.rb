@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "http"
+
 module DiscourseIndexNow
   class KeyAccessibility
     CACHE_TTL = 5.minutes.to_i
@@ -22,8 +24,14 @@ module DiscourseIndexNow
         accessible = probe(key)
         Discourse.redis.setex(cache_key(key), CACHE_TTL, accessible.to_s)
         accessible
-      rescue Excon::Error => e
-        Rails.logger.warn("IndexNow key accessibility check failed: #{e.class}: #{e.message}")
+      rescue Http::Error => e
+        hint =
+          if e.message.include?("disallowed")
+            " Check allowed_internal_hosts or public DNS resolution."
+          else
+            ""
+          end
+        Rails.logger.warn("IndexNow key accessibility check failed: #{e.class}: #{e.message}.#{hint}")
         Discourse.redis.setex(cache_key(key), CACHE_TTL, "false")
         false
       ensure
@@ -54,16 +62,10 @@ module DiscourseIndexNow
       end
 
       def probe(key)
-        response =
-          Excon.get(
-            "#{Discourse.base_url}/#{key}.txt",
-            connect_timeout: 10,
-            read_timeout: 10,
-            expects: [200],
-          )
+        response = Http.get("#{Discourse.base_url}/#{key}.txt", expects: [200])
 
         response.body.to_s.strip == key
-      rescue Excon::Error::HTTPStatus
+      rescue Http::StatusError
         false
       end
     end
