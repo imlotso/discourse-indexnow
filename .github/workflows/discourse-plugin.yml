@@ -13,8 +13,8 @@ jobs:
   latest:
     uses: discourse/.github/.github/workflows/discourse-plugin.yml@v1
     with:
-      core_ref: tests-passed
-  stable:
+      core_ref: latest
+  release:
     uses: discourse/.github/.github/workflows/discourse-plugin.yml@v1
     with:
-      core_ref: v2026.12.0
+      core_ref: release
