@@ -25,7 +25,13 @@ module DiscourseIndexNow
         Discourse.redis.setex(cache_key(key), CACHE_TTL, accessible.to_s)
         accessible
       rescue Http::Error => e
-        Rails.logger.warn("IndexNow key accessibility check failed: #{e.class}: #{e.message}")
+        hint =
+          if e.message.include?("disallowed")
+            " Check allowed_internal_hosts or public DNS resolution."
+          else
+            ""
+          end
+        Rails.logger.warn("IndexNow key accessibility check failed: #{e.class}: #{e.message}.#{hint}")
         Discourse.redis.setex(cache_key(key), CACHE_TTL, "false")
         false
       ensure
