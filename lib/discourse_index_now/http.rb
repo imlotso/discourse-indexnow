@@ -2,6 +2,8 @@
 
 require "net/http"
 require "openssl"
+require "socket"
+require "timeout"
 require "uri"
 
 module DiscourseIndexNow
@@ -41,6 +43,7 @@ module DiscourseIndexNow
       OpenSSL::SSL::SSLError,
       Net::HTTPBadResponse,
       Net::ProtocolError,
+      URI::InvalidURIError,
     ].freeze
 
     def self.get(url, expects:)
@@ -59,7 +62,7 @@ module DiscourseIndexNow
 
       raw =
         FinalDestination::HTTP.start(
-          uri.host,
+          uri.hostname,
           uri.port,
           use_ssl: uri.scheme == "https",
           open_timeout: TIMEOUT,
